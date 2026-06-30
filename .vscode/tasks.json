@@ -1,0 +1,83 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "channel",
+      "type": "promptString",
+      "description": "WiFi channel of the router you want to use as illuminator (2.4 GHz, e.g. 1/6/11)",
+      "default": "1"
+    },
+    {
+      "id": "iface",
+      "type": "promptString",
+      "description": "Pi WiFi interface",
+      "default": "wlan0"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "RuView Pi: 0 · Docker smoke test (simulated)",
+      "detail": "Proves the full RuView stack runs on the Pi using synthetic data. Open http://<pi>:3000",
+      "type": "shell",
+      "command": "docker run --rm -p 3000:3000 ruvnet/wifi-densepose:latest --source simulate",
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "group": "ruview" }
+    },
+    {
+      "label": "RuView Pi: 1 · Enable nexmon CSI",
+      "detail": "Configure CSI extraction (firmware must already be flashed — see README Stage 1)",
+      "type": "shell",
+      "command": "sudo bash scripts/pi-quickstart/setup-nexmon.sh --iface ${input:iface} --channel ${input:channel} --bw 20",
+      "problemMatcher": []
+    },
+    {
+      "label": "RuView Pi: verify CSI is flowing",
+      "detail": "Should print packets to UDP :5500 if nexmon CSI is active",
+      "type": "shell",
+      "command": "sudo tcpdump -i ${input:iface} dst port 5500 -nn -c 10",
+      "problemMatcher": []
+    },
+    {
+      "label": "RuView Pi: 2 · Start RuView server (esp32 source)",
+      "detail": "Sensing server listening on UDP :5005, web UI on :3000",
+      "type": "shell",
+      "command": "docker run --rm --network host ruvnet/wifi-densepose:latest --source esp32 --udp-port 5005 --http-port 3000",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "group": "ruview" }
+    },
+    {
+      "label": "RuView Pi: 3 · Start nexmon→RuView bridge",
+      "detail": "Decodes nexmon CSI and forwards ADR-018 frames to the server",
+      "type": "shell",
+      "command": "sudo python3 scripts/pi-quickstart/nexmon_to_ruview.py --live --iface ${input:iface} --server 127.0.0.1:5005 -v",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "group": "ruview" }
+    },
+    {
+      "label": "RuView Pi: ▶ Full live sensing (server + bridge)",
+      "detail": "Runs the server and the bridge together. Then open http://<pi>:3000",
+      "dependsOrder": "parallel",
+      "dependsOn": [
+        "RuView Pi: 2 · Start RuView server (esp32 source)",
+        "RuView Pi: 3 · Start nexmon→RuView bridge"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "RuView Pi: Record 10s of CSI to pcap",
+      "detail": "Capture a sample for offline replay / debugging",
+      "type": "shell",
+      "command": "sudo timeout 10 tcpdump -i ${input:iface} -w /tmp/ruview-csi.pcap dst port 5500; echo saved /tmp/ruview-csi.pcap",
+      "problemMatcher": []
+    },
+    {
+      "label": "RuView Pi: Replay pcap → RuView",
+      "detail": "Stream a recorded capture into a running server",
+      "type": "shell",
+      "command": "python3 scripts/pi-quickstart/nexmon_to_ruview.py --pcap /tmp/ruview-csi.pcap --server 127.0.0.1:5005 -v",
+      "problemMatcher": []
+    }
+  ]
+}
